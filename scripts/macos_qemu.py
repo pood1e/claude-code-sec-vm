@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import socket
+import subprocess
 import time
 from pathlib import Path
+
+from render import MAC_BY_PLATFORM
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT / "runtime"
@@ -14,6 +18,7 @@ CACHE = RUN / "cache"
 DISK = RUN / "claude-sandbox.qcow2"
 SSH_PORT = 10022
 PROXY_PORT = 10980
+MAC = MAC_BY_PLATFORM["macos"]
 
 
 def running() -> bool:
@@ -31,8 +36,49 @@ def running() -> bool:
         raise RuntimeError(f"QEMU PID {pid} exists but QMP is unavailable") from exc
 
 
-def command(cfg: dict, code: Path) -> list[str]:
-    return [
+def host_model() -> str:
+    result = subprocess.run(
+        ["sysctl", "-n", "hw.model"],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    model = result.stdout.strip() if result.returncode == 0 else ""
+    return model or "Mac16,1"
+
+
+def host_firmware_version() -> str:
+    result = subprocess.run(
+        ["ioreg", "-l", "-p", "IODeviceTree", "-r", "-n", "chosen", "-a"],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    if result.returncode == 0:
+        try:
+            entries = plistlib.loads(result.stdout)
+            if entries and isinstance(entries[0], dict):
+                raw = entries[0].get("system-firmware-version")
+                if isinstance(raw, bytes):
+                    text = raw.decode("ascii", errors="ignore").strip("\x00 ").strip()
+                    if "-" in text:
+                        text = text.split("-", 1)[1]
+                    if text:
+                        return text
+        except Exception:
+            pass
+    return "20457.41.3"
+
+
+def smbios_escape(value: str) -> str:
+    return value.replace(",", ",,")
+
+
+def command(cfg: dict, code: Path, attach_bootstrap: bool = True) -> list[str]:
+    model = smbios_escape(host_model())
+    firmware_version = smbios_escape(host_firmware_version())
+    args = [
         "qemu-system-aarch64",
         "-name",
         "claude-sandbox",
@@ -45,6 +91,14 @@ def command(cfg: dict, code: Path) -> list[str]:
         str(cfg["vcpus"]),
         "-m",
         str(cfg["memory_mib"]),
+        "-smbios",
+        f"type=0,vendor=Apple Inc.,version={firmware_version},date=10/12/2026",
+        "-smbios",
+        f"type=1,manufacturer=Apple Inc.,product={model},version=1.0,family=Mac",
+        "-smbios",
+        f"type=2,manufacturer=Apple Inc.,product={model},version=1.0",
+        "-smbios",
+        "type=3,manufacturer=Apple Inc.,version=1.0",
         "-display",
         "none",
         "-serial",
@@ -64,23 +118,33 @@ def command(cfg: dict, code: Path) -> list[str]:
         f"if=none,id=disk,format=qcow2,file={DISK}",
         "-device",
         "virtio-blk-pci,drive=disk",
-        "-drive",
-        f"if=none,id=tools,format=raw,readonly=on,file={CACHE / 'tools.iso'}",
-        "-device",
-        "virtio-blk-pci,drive=tools",
-        "-drive",
-        f"if=none,id=seed,format=raw,readonly=on,file={CACHE / 'seed.iso'}",
-        "-device",
-        "virtio-blk-pci,drive=seed",
-        "-netdev",
-        (
-            "user,id=net0,restrict=on,ipv6=off,"
-            f"hostfwd=tcp:127.0.0.1:{SSH_PORT}-10.0.2.15:22,"
-            f"guestfwd=tcp:10.0.2.100:{PROXY_PORT}-cmd:nc 127.0.0.1 {PROXY_PORT}"
-        ),
-        "-device",
-        "virtio-net-pci,netdev=net0,mac=52:54:00:71:00:02",
     ]
+    if attach_bootstrap:
+        args.extend(
+            [
+                "-drive",
+                f"if=none,id=tools,format=raw,readonly=on,file={CACHE / 'tools.iso'}",
+                "-device",
+                "virtio-blk-pci,drive=tools",
+                "-drive",
+                f"if=none,id=seed,format=raw,readonly=on,file={CACHE / 'seed.iso'}",
+                "-device",
+                "virtio-blk-pci,drive=seed",
+            ]
+        )
+    args.extend(
+        [
+            "-netdev",
+            (
+                "user,id=net0,restrict=on,ipv6=off,"
+                f"hostfwd=tcp:127.0.0.1:{SSH_PORT}-10.0.2.15:22,"
+                f"guestfwd=tcp:10.0.2.100:{PROXY_PORT}-cmd:nc 127.0.0.1 {PROXY_PORT}"
+            ),
+            "-device",
+            f"virtio-net-pci,netdev=net0,mac={MAC}",
+        ]
+    )
+    return args
 
 
 def qmp(command_name: str) -> None:

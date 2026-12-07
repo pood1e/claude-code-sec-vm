@@ -1,0 +1,152 @@
+{
+  "node": {
+    "version": "26.14.0",
+    "binaries": [
+      "bin/node",
+      "bin/npm",
+      "bin/npx"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-linux-arm64.tar.xz",
+        "sha256": "99064162db575e6a4cf77a6c34ea278b41d535808078766ec6ebd833915e872b",
+        "root": "node-v26.14.0-linux-arm64"
+      },
+      "x86_64": {
+        "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-linux-x64.tar.xz",
+        "sha256": "9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1",
+        "root": "node-v26.14.0-linux-x64"
+      }
+    }
+  },
+  "go": {
+    "version": "1.27.4",
+    "binaries": [
+      "bin/go",
+      "bin/gofmt"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://go.dev/dl/go1.27.4.linux-arm64.tar.gz",
+        "sha256": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92",
+        "root": "go"
+      },
+      "x86_64": {
+        "url": "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
+        "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+        "root": "go"
+      }
+    }
+  },
+  "uv": {
+    "version": "0.13.13",
+    "binaries": [
+      "uv",
+      "uvx"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e",
+        "root": "uv-aarch64-unknown-linux-gnu"
+      },
+      "x86_64": {
+        "url": "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+        "root": "uv-x86_64-unknown-linux-gnu"
+      }
+    }
+  },
+  "helm": {
+    "version": "4.3.3",
+    "binaries": [
+      "helm"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz",
+        "sha256": "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637",
+        "root": "linux-arm64"
+      },
+      "x86_64": {
+        "url": "https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz",
+        "sha256": "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656",
+        "root": "linux-amd64"
+      }
+    }
+  },
+  "gh": {
+    "version": "2.106.1",
+    "binaries": [
+      "bin/gh"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_arm64.tar.gz",
+        "sha256": "b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024",
+        "root": "gh_2.106.1_linux_arm64"
+      },
+      "x86_64": {
+        "url": "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz",
+        "sha256": "1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d",
+        "root": "gh_2.106.1_linux_amd64"
+      }
+    }
+  },
+  "glab": {
+    "version": "1.135.0",
+    "binaries": [
+      "bin/glab"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/1%2E135%2E0/glab_1%2E135%2E0_linux_arm64%2Etar%2Egz",
+        "sha256": "00420e2354523f5e587e45ee3b396a545d4cca3ab9f1c04b35b2ef5117c271e9",
+        "root": ""
+      },
+      "x86_64": {
+        "url": "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/1%2E135%2E0/glab_1%2E135%2E0_linux_amd64%2Etar%2Egz",
+        "sha256": "45d86ac243d76370c5c9e0bcd7766e4fe3096b842a871acf0736d94c8a9a6536",
+        "root": ""
+      }
+    }
+  },
+  "buf": {
+    "version": "1.76.0",
+    "binaries": [
+      "bin/buf",
+      "bin/protoc-gen-buf-lint",
+      "bin/protoc-gen-buf-breaking"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Linux-aarch64.tar.gz",
+        "sha256": "bf15ce48679360f6294238e62d2414ae6144d95f73ccc76e2b48c2edc3c10595",
+        "root": "buf"
+      },
+      "x86_64": {
+        "url": "https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Linux-x86_64.tar.gz",
+        "sha256": "438d5cb18211b3109897eeb2b5665c4e34a649613cbec305f3088417a4e07f1d",
+        "root": "buf"
+      }
+    }
+  },
+  "protoc": {
+    "version": "36.2",
+    "binaries": [
+      "bin/protoc"
+    ],
+    "assets": {
+      "aarch64": {
+        "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-aarch_64.zip",
+        "sha256": "8b8f18bd2b30346efbc698dd5a73dd7c805f3ef8380f6dfc95c768f3f1852f6a",
+        "root": ""
+      },
+      "x86_64": {
+        "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip",
+        "sha256": "121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278",
+        "root": ""
+      }
+    }
+  }
+}

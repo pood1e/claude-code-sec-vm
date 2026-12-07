@@ -36,6 +36,9 @@ from macos_qemu import (
 )
 
 
+BOOTSTRAPPED = RUN / "bootstrapped"
+
+
 def config_hash(cfg: dict) -> str:
     return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()
 
@@ -49,7 +52,8 @@ def up() -> None:
         raise RuntimeError("VM config changed; run ./claude-vm rebuild --yes to apply it")
     guest_hash = hashlib.sha256(
         b"".join(
-            (ISO / name).read_bytes() for name in ("guest.json", "bootstrap.sh", "guest.service")
+            (ISO / name).read_bytes()
+            for name in ("guest.json", "bootstrap.sh", "guest.service", "install_system_tools.sh")
         )
     ).hexdigest()
     guest_marker = RUN / "guest.sha256"
@@ -62,7 +66,9 @@ def up() -> None:
         start_proxy()
         print("VM already running")
         return
-    assets()
+    attach_bootstrap = not (DISK.exists() and BOOTSTRAPPED.exists())
+    if attach_bootstrap:
+        assets()
     start_proxy()
     code, variables = firmware()
     if not DISK.exists():
@@ -81,12 +87,13 @@ def up() -> None:
         shutil.copyfile(variables, RUN / "uefi-vars.fd")
         marker.write_text(config_hash(cfg) + "\n")
         guest_marker.write_text(guest_hash + "\n")
+        BOOTSTRAPPED.unlink(missing_ok=True)
         known_hosts = RUN / "known_hosts"
         if known_hosts.exists():
             run("ssh-keygen", "-f", known_hosts, "-R", f"[127.0.0.1]:{SSH_PORT}")
     (RUN / "qmp.sock").unlink(missing_ok=True)
     (RUN / "qemu.pid").unlink(missing_ok=True)
-    run(*qemu_command(cfg, code))
+    run(*qemu_command(cfg, code, attach_bootstrap=attach_bootstrap))
     print("VM started. Bootstrap runs inside the guest; check with: ./claude-vm status")
 
 
@@ -109,6 +116,10 @@ def ssh_command(*command: str) -> list[object]:
         "ForwardAgent=no",
         "-o",
         "ForwardX11=no",
+        "-o",
+        "SendEnv=-LANG",
+        "-o",
+        "SendEnv=-LC_*",
         "-o",
         "StrictHostKeyChecking=accept-new",
         "-o",
@@ -134,16 +145,27 @@ def status() -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        if result.returncode == 0:
+            BOOTSTRAPPED.write_text("ready\n")
         print(f"guest bootstrap: {'ready' if result.returncode == 0 else 'pending'}")
 
 
 def check() -> None:
     ssh_guest("test -f /var/lib/claude-sandbox-ready")
+    BOOTSTRAPPED.write_text("ready\n")
     ssh_guest(
         'test "$(id -un)" = agent && ! id -nG | grep -qw sudo && '
         "systemctl is-active --quiet claude-sandbox-net.service && "
         'test "$(jq -r .env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ~/.claude/settings.json)" = 1 && '
-        '! env | grep -Ei "^(http_proxy|https_proxy|all_proxy|TZ)="'
+        'test "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" = 1 && '
+        'test "$DISABLE_TELEMETRY" = 1 && '
+        'test "$BUN_ENABLE_CRASH_REPORTING" = 0 && '
+        'test "$DO_NOT_TRACK" = 1 && '
+        '! env | grep -Ei "^(http_proxy|https_proxy|all_proxy|TZ)=" && '
+        '! env | grep -E "^(LANG|LC_.*)=.*zh_" && '
+        '! fc-list | grep -qi wqy && '
+        "! systemctl is-active --quiet motd-news.timer fwupd-refresh.timer apport.service && "
+        'dig +time=4 +tries=1 +short @10.255.255.1 example.com | grep -q .'
     )
     cfg = ensure_config()
     timezone = ssh_guest("timedatectl show -p Timezone --value", capture=True).stdout.strip()
@@ -192,6 +214,7 @@ def main() -> None:
         (RUN / "uefi-vars.fd").unlink(missing_ok=True)
         (RUN / "config.sha256").unlink(missing_ok=True)
         (RUN / "guest.sha256").unlink(missing_ok=True)
+        BOOTSTRAPPED.unlink(missing_ok=True)
         up()
     else:
         raise RuntimeError(

@@ -86,7 +86,7 @@ download_assets() {
   "$CACHE/sing-box" check -c "$RUN/host.json"
   "$CACHE/sing-box" check -c "$RUN/iso/guest.json"
   cp "$CACHE/sing-box" "$RUN/iso/sing-box"
-  xorriso -as mkisofs -quiet -V CLAUDETOOLS -o "$CACHE/tools.iso" "$RUN/iso" >/dev/null 2>&1
+  xorriso -as mkisofs -quiet -rock -V CLAUDETOOLS -o "$CACHE/tools.iso" "$RUN/iso" >/dev/null 2>&1
   xorriso -as mkisofs -quiet -V cidata -o "$CACHE/seed.iso" "$RUN/seed" >/dev/null 2>&1
 }
 
@@ -196,7 +196,7 @@ up() {
       --disk "path=$disk_path,format=qcow2,bus=virtio" \
       --disk "path=$tools_path,device=cdrom,readonly=on" \
       --disk "path=$seed_path,device=cdrom,readonly=on" \
-      --network "network=$NET,mac=52:54:00:71:00:02,model=virtio,filterref.filter=$FILTER" \
+      --network "network=$NET,mac=d4:5d:64:71:00:02,model=virtio,filterref.filter=$FILTER" \
       --graphics none --console pty,target_type=serial \
       --wait 0
     current_hash >"$RUN/config.sha256"
@@ -210,7 +210,8 @@ up() {
 ssh_guest() {
   [[ -f "$RUN/id_ed25519" ]] || fail "run ./claude-vm up first"
   ssh -F /dev/null -i "$RUN/id_ed25519" -o IdentitiesOnly=yes -o IdentityAgent=none \
-    -o ForwardAgent=no -o ForwardX11=no -o StrictHostKeyChecking=accept-new \
+    -o ForwardAgent=no -o ForwardX11=no -o SendEnv=-LANG -o SendEnv=-LC_* \
+    -o StrictHostKeyChecking=accept-new \
     -o "UserKnownHostsFile=$RUN/known_hosts" -o ConnectTimeout=8 \
     agent@10.231.71.2 "$@"
 }
@@ -229,9 +230,10 @@ status() {
 check() {
   local trace timezone
   ssh_guest test -f /var/lib/claude-sandbox-ready || fail "guest bootstrap is incomplete"
-  ssh_guest 'test "$(id -un)" = agent && ! id -nG | grep -qw sudo && systemctl is-active --quiet claude-sandbox-net.service && test "$(jq -r .env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ~/.claude/settings.json)" = 1 && ! env | grep -Ei "^(http_proxy|https_proxy|all_proxy|TZ)="'
+  ssh_guest 'test "$(id -un)" = agent && ! id -nG | grep -qw sudo && systemctl is-active --quiet claude-sandbox-net.service && test "$(jq -r .env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ~/.claude/settings.json)" = 1 && test "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" = 1 && test "$DISABLE_TELEMETRY" = 1 && test "$BUN_ENABLE_CRASH_REPORTING" = 0 && test "$DO_NOT_TRACK" = 1 && ! env | grep -Ei "^(http_proxy|https_proxy|all_proxy|TZ)=" && ! env | grep -E "^(LANG|LC_.*)=.*zh_" && ! fc-list | grep -qi wqy && ! systemctl is-active --quiet motd-news.timer fwupd-refresh.timer apport.service && dig +time=4 +tries=1 +short @10.255.255.1 example.com | grep -q .'
   [[ "$(ssh_guest 'timedatectl show -p Timezone --value')" == "$(cfg timezone)" ]] \
     || fail "guest system timezone differs from config"
+  ssh_guest 'ip route get 1.1.1.1 >/dev/null' || fail "guest TUN route is missing"
   trace=$(ssh_guest 'curl -fsS --max-time 20 https://ipinfo.io/json')
   timezone=$(jq -er '.timezone' <<<"$trace")
   [[ "$timezone" == "$(cfg timezone)" ]] || fail "guest exit timezone $timezone differs from configured timezone"

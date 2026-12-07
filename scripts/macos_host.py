@@ -52,7 +52,7 @@ def ensure_config() -> dict:
 def firmware() -> tuple[Path, Path]:
     prefix = Path(run("brew", "--prefix", "qemu", capture=True).stdout.strip())
     code = prefix / "share" / "qemu" / "edk2-aarch64-code.fd"
-    variables = prefix / "share" / "qemu" / "edk2-aarch64-vars.fd"
+    variables = prefix / "share" / "qemu" / "edk2-arm-vars.fd"
     if not code.is_file() or not variables.is_file():
         raise RuntimeError("QEMU ARM UEFI firmware is missing")
     return code, variables
@@ -136,8 +136,7 @@ def assets() -> None:
             shutil.copyfileobj(member, destination)
     (ISO / "sing-box").chmod(0o755)
     run("sing-box", "check", "-c", RUN / "host.json")
-    run("sing-box", "check", "-c", ISO / "guest.json")
-    run("xorriso", "-as", "mkisofs", "-quiet", "-V", "CLAUDETOOLS", "-o", CACHE / "tools.iso", ISO)
+    run("xorriso", "-as", "mkisofs", "-quiet", "-rock", "-V", "CLAUDETOOLS", "-o", CACHE / "tools.iso", ISO)
     run("xorriso", "-as", "mkisofs", "-quiet", "-V", "cidata", "-o", CACHE / "seed.iso", SEED)
 
 

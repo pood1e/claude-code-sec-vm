@@ -4,17 +4,38 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 from zoneinfo import available_timezones
+
+from shell_assets import shell_source, stage_shell
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
 GATEWAY = "10.231.71.1"
 GUEST = "10.231.71.2"
 MACOS_PROXY = "10.0.2.100"
-MAC = "52:54:00:71:00:02"
+MAC_BY_PLATFORM = {
+    "linux": "d4:5d:64:71:00:02",
+    "macos": "a4:83:e7:71:00:02",
+}
+HOSTNAME = "workstation"
+INSTANCE_ID = "workstation-001"
+GECOS = "Developer"
 PROXY_PORT = 10980
+TELEMETRY_ENV = {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "DISABLE_AUTOUPDATER": "1",
+    "DISABLE_FEEDBACK_COMMAND": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "DO_NOT_TRACK": "1",
+    "BUN_ENABLE_CRASH_REPORTING": "0",
+}
 PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 BLOCKED = [
     "0.0.0.0/8",
@@ -29,7 +50,6 @@ BLOCKED = [
     "224.0.0.0/4",
     "240.0.0.0/4",
 ]
-
 
 def config() -> dict[str, int | str]:
     path = ROOT / "config.local.json"
@@ -110,6 +130,7 @@ def host_proxy(port: int, listen: str) -> dict:
                 {"action": "resolve", "strategy": "ipv4_only"},
                 {"ip_version": 6, "outbound": "block"},
                 {"ip_cidr": BLOCKED, "outbound": "block"},
+                {"ip_cidr": PRIVATE, "port": 53, "outbound": "block"},
                 {"ip_cidr": PRIVATE, "outbound": "private"},
             ],
             "final": "upstream",
@@ -138,7 +159,7 @@ def guest_proxy(proxy: str, udp_over_tcp: bool = False) -> dict:
             {
                 "type": "tun",
                 "tag": "tun",
-                "interface_name": "claudetun",
+                "interface_name": "tun0",
                 "address": ["172.19.0.1/30"],
                 "dns_address": ["172.19.0.2"],
                 "auto_route": True,
@@ -151,9 +172,8 @@ def guest_proxy(proxy: str, udp_over_tcp: bool = False) -> dict:
         "route": {
             "auto_detect_interface": True,
             "rules": [
-                {"ip_cidr": ["172.19.0.2/32"], "port": 53, "action": "hijack-dns"},
-                {"ip_cidr": PRIVATE, "outbound": "host"},
                 {"port": 53, "action": "hijack-dns"},
+                {"ip_cidr": PRIVATE, "outbound": "host"},
                 {"ip_version": 6, "action": "reject"},
                 {"ip_cidr": BLOCKED, "action": "reject"},
             ],
@@ -162,12 +182,12 @@ def guest_proxy(proxy: str, udp_over_tcp: bool = False) -> dict:
     }
 
 
-def render_network() -> str:
+def render_network(mac: str) -> str:
     return f"""<network>
   <name>claude-sandbox-net</name>
   <bridge name='virbr-claude' stp='on' delay='0'/>
   <ip address='{GATEWAY}' netmask='255.255.255.0'>
-    <dhcp><host mac='{MAC}' name='claude-sandbox' ip='{GUEST}'/></dhcp>
+    <dhcp><host mac='{mac}' name='{HOSTNAME}' ip='{GUEST}'/></dhcp>
   </ip>
 </network>
 """
@@ -203,28 +223,46 @@ def render_user_data(key: str) -> str:
     if not key.startswith("ssh-ed25519 ") or "\n" in key:
         raise ValueError("runtime/id_ed25519.pub must contain one Ed25519 key")
     return f"""#cloud-config
-hostname: claude-sandbox
+hostname: {HOSTNAME}
 manage_etc_hosts: true
 ssh_pwauth: false
 disable_root: true
 users:
   - name: agent
-    gecos: Claude Sandbox
+    gecos: {GECOS}
     shell: /bin/bash
     lock_passwd: true
     ssh_authorized_keys:
       - {json.dumps(key)}
 runcmd:
-  - [bash, -lc, "mkdir -p /mnt/claude-tools && mount -L CLAUDETOOLS /mnt/claude-tools && bash /mnt/claude-tools/bootstrap.sh"]
+  - [bash, -lc, "mkdir -p /mnt/claude-tools && mount -L CLAUDETOOLS /mnt/claude-tools && bash /mnt/claude-tools/bootstrap.sh && (umount /mnt/claude-tools || umount -l /mnt/claude-tools) && rmdir /mnt/claude-tools 2>/dev/null || true; rm -f /tmp/claude-install.sh"]
 """
 
 
 def render_bootstrap(timezone: str) -> str:
+    settings_json = json.dumps(
+        {
+            "autoUpdatesChannel": "stable",
+            "env": {
+                "CLAUDE_CODE_EFFORT_LEVEL": "max",
+                **TELEMETRY_ENV,
+            },
+            "skipWebFetchPreflight": True,
+        },
+        indent=2,
+    )
+    env_lines = "\n".join(f"{key}={value}" for key, value in TELEMETRY_ENV.items())
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 install -m 0755 /mnt/claude-tools/sing-box /usr/local/bin/sing-box
 install -D -m 0644 /mnt/claude-tools/guest.json /etc/claude-sandbox/sing-box.json
 install -D -m 0644 /mnt/claude-tools/guest.service /etc/systemd/system/claude-sandbox-net.service
+install -d -m 0755 /etc/systemd/networkd.conf.d
+cat >/etc/systemd/networkd.conf.d/90-claude-sandbox.conf <<'CONF'
+[Network]
+ManageForeignRoutingPolicyRules=no
+CONF
+systemctl restart systemd-networkd
 timedatectl set-timezone {timezone}
 systemctl disable --now systemd-resolved
 rm -f /etc/resolv.conf
@@ -232,24 +270,27 @@ printf 'nameserver 172.19.0.2\\noptions timeout:2 attempts:2\\n' >/etc/resolv.co
 systemctl daemon-reload
 sing-box check -c /etc/claude-sandbox/sing-box.json
 systemctl enable --now claude-sandbox-net.service
-apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl git jq openssh-server
+bash /mnt/claude-tools/install_system_tools.sh
+sed -i '/^[[:space:]]*AcceptEnv[[:space:]]/d' /etc/ssh/sshd_config
+install -d -m 0755 /etc/ssh/sshd_config.d
+cat >/etc/ssh/sshd_config.d/90-claude-sandbox.conf <<'CONF'
+AcceptEnv COLORTERM NO_COLOR
+CONF
+sshd -t
 systemctl enable --now ssh
+systemctl reload-or-restart ssh
+cp -a /mnt/claude-tools/oh-my-zsh /home/agent/.oh-my-zsh
+install -m 0644 -o agent -g agent /mnt/claude-tools/zshrc /home/agent/.zshrc
+install -m 0644 -o agent -g agent /mnt/claude-tools/zshenv /home/agent/.zshenv
+chown -R agent:agent /home/agent/.oh-my-zsh
 for rc in /home/agent/.profile /home/agent/.bashrc; do
   printf '\\nexport PATH="$HOME/.local/bin:$PATH"\\n' >>"$rc"
   chown agent:agent "$rc"
 done
+runuser -u agent -- env HOME=/home/agent PATH=/home/agent/.local/bin:$PATH python3 /mnt/claude-tools/install_toolchains.py
 install -d -m 0700 -o agent -g agent /home/agent/.claude
 cat >/home/agent/.claude/settings.json <<'JSON'
-{{
-  "autoUpdatesChannel": "stable",
-  "env": {{
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "DISABLE_FEEDBACK_COMMAND": "1",
-    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1"
-  }},
-  "skipWebFetchPreflight": true
-}}
+{settings_json}
 JSON
 chown agent:agent /home/agent/.claude/settings.json
 chmod 0600 /home/agent/.claude/settings.json
@@ -257,6 +298,10 @@ curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh
 chmod 0755 /tmp/claude-install.sh
 runuser -u agent -- bash -lc 'bash /tmp/claude-install.sh stable'
 runuser -u agent -- /home/agent/.local/bin/claude --version
+cat >>/etc/environment <<'ENV'
+{env_lines}
+ENV
+usermod --shell /usr/bin/zsh agent
 touch /var/lib/claude-sandbox-ready
 """
 
@@ -267,12 +312,29 @@ def main() -> None:
     parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
     cfg = config()
+    source = shell_source()
     if args.validate:
         return
     key = (RUNTIME / "id_ed25519.pub").read_text().strip()
+    mac = MAC_BY_PLATFORM[args.platform]
     if args.platform == "linux":
-        put(RUNTIME / "network.xml", render_network())
+        put(RUNTIME / "network.xml", render_network(mac))
         put(RUNTIME / "filter.xml", render_filter())
+    else:
+        json_file(
+            RUNTIME / "seed" / "network-config",
+            {
+                "version": 2,
+                "ethernets": {
+                    "isolated": {
+                        "match": {"macaddress": mac},
+                        "dhcp4": True,
+                        "dhcp6": False,
+                        "optional": True,
+                    }
+                },
+            },
+        )
     listen, proxy = (GATEWAY, GATEWAY) if args.platform == "linux" else ("127.0.0.1", MACOS_PROXY)
     json_file(RUNTIME / "host.json", host_proxy(cfg["upstream_socks_port"], listen))
     json_file(RUNTIME / "iso" / "guest.json", guest_proxy(proxy, args.platform == "macos"))
@@ -280,9 +342,18 @@ def main() -> None:
     put(RUNTIME / "seed" / "user-data", render_user_data(key), 0o600)
     put(
         RUNTIME / "seed" / "meta-data",
-        "instance-id: claude-sandbox-001\nlocal-hostname: claude-sandbox\n",
+        f"instance-id: {INSTANCE_ID}\nlocal-hostname: {HOSTNAME}\n",
     )
     put(RUNTIME / "iso" / "bootstrap.sh", render_bootstrap(cfg["timezone"]), 0o755)
+    for name in ("install_system_tools.sh", "install_toolchains.py", "toolchains.json"):
+        shutil.copyfile(ROOT / "scripts" / name, RUNTIME / "iso" / name)
+    shutil.copytree(
+        ROOT / "scripts" / "browser-tools",
+        RUNTIME / "iso" / "browser-tools",
+        ignore=shutil.ignore_patterns("node_modules"),
+        dirs_exist_ok=True,
+    )
+    stage_shell(source, RUNTIME / "iso", TELEMETRY_ENV)
     put(
         RUNTIME / "iso" / "guest.service",
         """[Unit]
