@@ -257,6 +257,8 @@ set -euo pipefail
 install -m 0755 /mnt/claude-tools/sing-box /usr/local/bin/sing-box
 install -D -m 0644 /mnt/claude-tools/guest.json /etc/claude-sandbox/sing-box.json
 install -D -m 0644 /mnt/claude-tools/guest.service /etc/systemd/system/claude-sandbox-net.service
+install -D -m 0755 /mnt/claude-tools/host_mounts.sh /usr/local/libexec/claude-sandbox-mounts.sh
+install -D -m 0644 /mnt/claude-tools/host-mounts.service /etc/systemd/system/claude-sandbox-mounts.service
 install -d -m 0755 /etc/systemd/networkd.conf.d
 cat >/etc/systemd/networkd.conf.d/90-claude-sandbox.conf <<'CONF'
 [Network]
@@ -294,6 +296,8 @@ cat >/home/agent/.claude/settings.json <<'JSON'
 JSON
 chown agent:agent /home/agent/.claude/settings.json
 chmod 0600 /home/agent/.claude/settings.json
+systemctl daemon-reload
+systemctl enable --now claude-sandbox-mounts.service
 curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh
 chmod 0755 /tmp/claude-install.sh
 runuser -u agent -- bash -lc 'bash /tmp/claude-install.sh stable'
@@ -345,8 +349,9 @@ def main() -> None:
         f"instance-id: {INSTANCE_ID}\nlocal-hostname: {HOSTNAME}\n",
     )
     put(RUNTIME / "iso" / "bootstrap.sh", render_bootstrap(cfg["timezone"]), 0o755)
-    for name in ("install_system_tools.sh", "install_toolchains.py", "toolchains.json"):
+    for name in ("install_system_tools.sh", "install_toolchains.py", "toolchains.json", "host_mounts.sh"):
         shutil.copyfile(ROOT / "scripts" / name, RUNTIME / "iso" / name)
+    (RUNTIME / "iso" / "host_mounts.sh").chmod(0o755)
     shutil.copytree(
         ROOT / "scripts" / "browser-tools",
         RUNTIME / "iso" / "browser-tools",
@@ -354,6 +359,23 @@ def main() -> None:
         dirs_exist_ok=True,
     )
     stage_shell(source, RUNTIME / "iso", TELEMETRY_ENV)
+    put(
+        RUNTIME / "iso" / "host-mounts.service",
+        """[Unit]
+Description=Claude sandbox host 9p mounts
+After=local-fs.target
+Before=ssh.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/claude-sandbox-mounts.sh start
+ExecStop=/usr/local/libexec/claude-sandbox-mounts.sh stop
+
+[Install]
+WantedBy=multi-user.target
+""",
+    )
     put(
         RUNTIME / "iso" / "guest.service",
         """[Unit]

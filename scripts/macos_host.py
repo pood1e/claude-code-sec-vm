@@ -168,8 +168,28 @@ def start_proxy() -> None:
         )
     domain = f"gui/{os.getuid()}"
     if proxy_running():
-        run("launchctl", "bootout", f"{domain}/{LABEL}")
-    run("launchctl", "bootstrap", domain, PLIST)
+        subprocess.run(
+            ["launchctl", "bootout", f"{domain}/{LABEL}"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for _ in range(20):
+            if not proxy_running():
+                break
+            time.sleep(0.25)
+    for attempt in range(5):
+        result = subprocess.run(
+            ["launchctl", "bootstrap", domain, str(PLIST)],
+            check=False,
+            text=True,
+            stderr=subprocess.PIPE,
+        )
+        if result.returncode == 0:
+            break
+        if attempt == 4:
+            raise RuntimeError(f"launchctl bootstrap failed: {result.stderr.strip()}")
+        time.sleep(0.5)
     for _ in range(20):
         try:
             with socket.create_connection(("127.0.0.1", PROXY_PORT), timeout=0.5):

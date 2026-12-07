@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import shutil
 import socket
 import subprocess
 import time
@@ -71,6 +72,38 @@ def host_firmware_version() -> str:
     return "20457.41.3"
 
 
+def sync_host_shares() -> list[tuple[str, Path, bool]]:
+    home = Path.home()
+    shares: list[tuple[str, Path, bool]] = []
+    workspace = home / "workspace"
+    if workspace.is_dir():
+        shares.append(("host-workspace", workspace, False))
+    skills = home / ".codex" / "skills"
+    if skills.is_dir():
+        shares.append(("host-skills", skills, True))
+    agents = home / ".codex" / "AGENTS.md"
+    if agents.is_file():
+        stage_dir = RUN / "host-agents"
+        stage_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        staged = stage_dir / "AGENTS.md"
+        src_stat = agents.stat()
+        need_refresh = True
+        if staged.is_file():
+            dst_stat = staged.stat()
+            if dst_stat.st_dev == src_stat.st_dev and dst_stat.st_ino == src_stat.st_ino:
+                need_refresh = False
+        if need_refresh:
+            tmp = stage_dir / ".AGENTS.md.tmp"
+            tmp.unlink(missing_ok=True)
+            try:
+                os.link(agents, tmp)
+            except OSError:
+                shutil.copy2(agents, tmp)
+            tmp.replace(staged)
+        shares.append(("host-agents", stage_dir, True))
+    return shares
+
+
 def smbios_escape(value: str) -> str:
     return value.replace(",", ",,")
 
@@ -78,6 +111,7 @@ def smbios_escape(value: str) -> str:
 def command(cfg: dict, code: Path, attach_bootstrap: bool = True) -> list[str]:
     model = smbios_escape(host_model())
     firmware_version = smbios_escape(host_firmware_version())
+    shares = sync_host_shares()
     args = [
         "qemu-system-aarch64",
         "-name",
@@ -130,6 +164,19 @@ def command(cfg: dict, code: Path, attach_bootstrap: bool = True) -> list[str]:
                 f"if=none,id=seed,format=raw,readonly=on,file={CACHE / 'seed.iso'}",
                 "-device",
                 "virtio-blk-pci,drive=seed",
+            ]
+        )
+    for tag, path, readonly in shares:
+        fsdev_id = tag.replace("-", "_")
+        fsdev = f"local,id={fsdev_id},path={smbios_escape(str(path))},security_model=none"
+        if readonly:
+            fsdev += ",readonly=on"
+        args.extend(
+            [
+                "-fsdev",
+                fsdev,
+                "-device",
+                f"virtio-9p-pci,fsdev={fsdev_id},mount_tag={tag}",
             ]
         )
     args.extend(

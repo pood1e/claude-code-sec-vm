@@ -27,6 +27,7 @@ from macos_qemu import (
     RUN,
     SSH_PORT,
     stop,
+    sync_host_shares,
 )
 from macos_qemu import (
     command as qemu_command,
@@ -53,7 +54,14 @@ def up() -> None:
     guest_hash = hashlib.sha256(
         b"".join(
             (ISO / name).read_bytes()
-            for name in ("guest.json", "bootstrap.sh", "guest.service", "install_system_tools.sh")
+            for name in (
+                "guest.json",
+                "bootstrap.sh",
+                "guest.service",
+                "install_system_tools.sh",
+                "host_mounts.sh",
+                "host-mounts.service",
+            )
         )
     ).hexdigest()
     guest_marker = RUN / "guest.sha256"
@@ -63,6 +71,7 @@ def up() -> None:
         raise RuntimeError("guest policy changed; run ./claude-vm rebuild --yes to apply it")
     run("sing-box", "check", "-c", RUN / "host.json")
     if vm_running():
+        sync_host_shares()
         start_proxy()
         print("VM already running")
         return
@@ -136,6 +145,7 @@ def ssh_guest(*command: str, capture: bool = False) -> subprocess.CompletedProce
 
 
 def status() -> None:
+    sync_host_shares()
     print(f"VM: {'running' if vm_running() else 'stopped'}")
     print(f"host proxy: {'loaded' if proxy_running() else 'stopped'}")
     if vm_running():
@@ -151,8 +161,20 @@ def status() -> None:
 
 
 def check() -> None:
+    shares = {tag for tag, _, _ in sync_host_shares()}
     ssh_guest("test -f /var/lib/claude-sandbox-ready")
     BOOTSTRAPPED.write_text("ready\n")
+    share_checks = []
+    if "host-workspace" in shares:
+        share_checks.append("mountpoint -q ~/workspace && test -w ~/workspace")
+    if "host-skills" in shares:
+        share_checks.append("mountpoint -q ~/.claude/skills && ! test -w ~/.claude/skills")
+    if "host-agents" in shares:
+        share_checks.append(
+            "mountpoint -q ~/.local/share/host-agents && test -r ~/.claude/CLAUDE.md && "
+            "! test -w ~/.local/share/host-agents"
+        )
+    extra = (" && " + " && ".join(share_checks)) if share_checks else ""
     ssh_guest(
         'test "$(id -un)" = agent && ! id -nG | grep -qw sudo && '
         "systemctl is-active --quiet claude-sandbox-net.service && "
@@ -165,7 +187,7 @@ def check() -> None:
         '! env | grep -E "^(LANG|LC_.*)=.*zh_" && '
         '! fc-list | grep -qi wqy && '
         "! systemctl is-active --quiet motd-news.timer fwupd-refresh.timer apport.service && "
-        'dig +time=4 +tries=1 +short @10.255.255.1 example.com | grep -q .'
+        f'dig +time=4 +tries=1 +short @10.255.255.1 example.com | grep -q .{extra}'
     )
     cfg = ensure_config()
     timezone = ssh_guest("timedatectl show -p Timezone --value", capture=True).stdout.strip()

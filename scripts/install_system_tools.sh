@@ -6,7 +6,7 @@ export NEEDRESTART_MODE=l
 
 apt-get -o APT::Update::Error-Mode=any update
 apt-get install -y --no-install-recommends \
-  ca-certificates curl git git-lfs jq openssh-server zsh \
+  ca-certificates curl git git-lfs jq openssh-server zsh bindfs \
   build-essential cmake ninja-build pkgconf python3-pip python3-venv \
   ripgrep fd-find fzf zip unzip xz-utils zstd rsync tmux tree file less \
   lsof psmisc dnsutils iputils-ping ffmpeg \
