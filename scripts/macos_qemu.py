@@ -101,6 +101,9 @@ def sync_host_shares() -> list[tuple[str, Path, bool]]:
                 shutil.copy2(agents, tmp)
             tmp.replace(staged)
         shares.append(("host-agents", stage_dir, True))
+    auth = home / ".local" / "share" / "claude-sandbox" / "auth"
+    if auth.is_dir():
+        shares.append(("host-auth", auth, True))
     return shares
 
 

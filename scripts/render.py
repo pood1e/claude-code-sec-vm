@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -51,14 +53,24 @@ BLOCKED = [
     "240.0.0.0/4",
 ]
 
-def config() -> dict[str, int | str]:
+PRIVATE_NETS = [ipaddress.IPv4Network(cidr) for cidr in PRIVATE]
+HOSTNAME_RE = re.compile(
+    r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
+)
+
+
+def config() -> dict[str, object]:
     path = ROOT / "config.local.json"
     data = json.loads(
         path.read_text() if path.exists() else (ROOT / "config.example.json").read_text()
     )
-    expected = {"upstream_socks_port", "timezone", "memory_mib", "vcpus", "disk_gib"}
-    if set(data) != expected:
-        raise ValueError(f"config keys must be {', '.join(sorted(expected))}")
+    required = {"upstream_socks_port", "timezone", "memory_mib", "vcpus", "disk_gib"}
+    allowed = required | {"extra_hosts"}
+    if not required.issubset(data) or not set(data).issubset(allowed):
+        raise ValueError(
+            f"config keys must be {', '.join(sorted(required))} (optional: extra_hosts)"
+        )
     for key, low, high in (
         ("upstream_socks_port", 1, 65535),
         ("memory_mib", 4096, 32768),
@@ -69,6 +81,21 @@ def config() -> dict[str, int | str]:
             raise ValueError(f"{key} must be an integer in [{low}, {high}]")
     if not isinstance(data["timezone"], str) or data["timezone"] not in available_timezones():
         raise ValueError("timezone must be an IANA timezone")
+    extra_hosts = data.get("extra_hosts", {})
+    if not isinstance(extra_hosts, dict):
+        raise ValueError("extra_hosts must be an object mapping hostname to RFC1918 IPv4")
+    for host, ip in extra_hosts.items():
+        if not isinstance(host, str) or not HOSTNAME_RE.match(host) or len(host) > 253:
+            raise ValueError(f"invalid extra_hosts hostname: {host!r}")
+        if not isinstance(ip, str):
+            raise ValueError(f"invalid extra_hosts IP for {host}: {ip!r}")
+        try:
+            addr = ipaddress.IPv4Address(ip)
+        except ipaddress.AddressValueError as exc:
+            raise ValueError(f"invalid IPv4 address for {host}: {ip!r}") from exc
+        if not any(addr in net for net in PRIVATE_NETS):
+            raise ValueError(f"extra_hosts IP for {host} must be RFC1918 private: {ip}")
+    data["extra_hosts"] = extra_hosts
     return data
 
 
@@ -239,7 +266,7 @@ runcmd:
 """
 
 
-def render_bootstrap(timezone: str) -> str:
+def render_bootstrap(timezone: str, extra_hosts: dict[str, str] | None = None) -> str:
     settings_json = json.dumps(
         {
             "autoUpdatesChannel": "stable",
@@ -252,9 +279,21 @@ def render_bootstrap(timezone: str) -> str:
         indent=2,
     )
     env_lines = "\n".join(f"{key}={value}" for key, value in TELEMETRY_ENV.items())
+    hosts_block = ""
+    if extra_hosts:
+        host_lines = "\n".join(f"{ip} {host}" for host, ip in sorted(extra_hosts.items()))
+        hosts_block = (
+            "for hosts_file in /etc/hosts /etc/cloud/templates/hosts.debian.tmpl; do\n"
+            "  if [[ -f \"$hosts_file\" ]]; then\n"
+            "    cat >>\"$hosts_file\" <<'HOSTS'\n"
+            f"{host_lines}\n"
+            "HOSTS\n"
+            "  fi\n"
+            "done\n"
+        )
     return f"""#!/usr/bin/env bash
 set -euo pipefail
-install -m 0755 /mnt/claude-tools/sing-box /usr/local/bin/sing-box
+{hosts_block}install -m 0755 /mnt/claude-tools/sing-box /usr/local/bin/sing-box
 install -D -m 0644 /mnt/claude-tools/guest.json /etc/claude-sandbox/sing-box.json
 install -D -m 0644 /mnt/claude-tools/guest.service /etc/systemd/system/claude-sandbox-net.service
 install -D -m 0755 /mnt/claude-tools/host_mounts.sh /usr/local/libexec/claude-sandbox-mounts.sh
@@ -348,7 +387,11 @@ def main() -> None:
         RUNTIME / "seed" / "meta-data",
         f"instance-id: {INSTANCE_ID}\nlocal-hostname: {HOSTNAME}\n",
     )
-    put(RUNTIME / "iso" / "bootstrap.sh", render_bootstrap(cfg["timezone"]), 0o755)
+    put(
+        RUNTIME / "iso" / "bootstrap.sh",
+        render_bootstrap(cfg["timezone"], cfg.get("extra_hosts")),
+        0o755,
+    )
     for name in ("install_system_tools.sh", "install_toolchains.py", "toolchains.json", "host_mounts.sh"):
         shutil.copyfile(ROOT / "scripts" / name, RUNTIME / "iso" / name)
     (RUNTIME / "iso" / "host_mounts.sh").chmod(0o755)

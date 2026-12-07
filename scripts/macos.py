@@ -174,6 +174,11 @@ def check() -> None:
             "mountpoint -q ~/.local/share/host-agents && test -r ~/.claude/CLAUDE.md && "
             "! test -w ~/.local/share/host-agents"
         )
+    if "host-auth" in shares:
+        share_checks.append("test -r ~/.config/gh/hosts.yml || test -r ~/.config/glab-cli/config.yml")
+    cfg = ensure_config()
+    for host, ip in sorted(cfg.get("extra_hosts", {}).items()):
+        share_checks.append(f'getent hosts "{host}" | grep -qw "{ip}"')
     extra = (" && " + " && ".join(share_checks)) if share_checks else ""
     ssh_guest(
         'test "$(id -un)" = agent && ! id -nG | grep -qw sudo && '
@@ -189,7 +194,6 @@ def check() -> None:
         "! systemctl is-active --quiet motd-news.timer fwupd-refresh.timer apport.service && "
         f'dig +time=4 +tries=1 +short @10.255.255.1 example.com | grep -q .{extra}'
     )
-    cfg = ensure_config()
     timezone = ssh_guest("timedatectl show -p Timezone --value", capture=True).stdout.strip()
     if timezone != cfg["timezone"]:
         raise RuntimeError(f"guest timezone is {timezone}, config says {cfg['timezone']}")

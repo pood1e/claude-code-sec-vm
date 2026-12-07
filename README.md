@@ -10,7 +10,7 @@ VM agent / Claude Code → sing-box TUN → 隔离网络 → 宿主 sing-box 守
                                          └─ 公网 → 宿主 SOCKS5 127.0.0.1:10811
 ```
 
-Linux 使用 libvirt/KVM 独立网络和 nwfilter，只允许 VM 连接宿主守卫端口。macOS 使用 QEMU/HVF 的受限用户网络，仅向 VM 开放代理转发和宿主本地 SSH 入口。VM 内的 `agent` 用户没有 sudo 权限，也不设置显式代理环境变量。macOS 后端按白名单通过 `virtio-9p` 与 `bindfs` 挂载宿主目录（`~/workspace` 读写、`~/.codex/skills` 与 `~/.codex/AGENTS.md` 只读映射为 `~/.claude/skills` 与 `~/.claude/CLAUDE.md`，映射属主为 `agent` 并屏蔽 macOS 扩展属性），不挂载整个宿主家目录或 `~/.codex` 凭据。VM 的 systemd-networkd 保留 sing-box 创建的策略路由规则，避免网卡重配置时清理这些规则。
+Linux 使用 libvirt/KVM 独立网络和 nwfilter，只允许 VM 连接宿主守卫端口。macOS 使用 QEMU/HVF 的受限用户网络，仅向 VM 开放代理转发和宿主本地 SSH 入口。VM 内的 `agent` 用户没有 sudo 权限，也不设置显式代理环境变量。macOS 后端按白名单通过 `virtio-9p` 与 `bindfs` 挂载宿主目录（`~/workspace` 读写、`~/.codex/skills` 与 `~/.codex/AGENTS.md` 只读映射为 `~/.claude/skills` 与 `~/.claude/CLAUDE.md`，`~/.local/share/claude-sandbox/auth` 只读同步 `gh`/`glab-cli` 凭据到 `~/.config`，映射属主为 `agent` 并屏蔽 macOS 扩展属性），不挂载整个宿主家目录或 `~/.codex` 凭据。VM 的 systemd-networkd 保留 sing-box 创建的策略路由规则，避免网卡重配置时清理这些规则。
 
 私网放行范围为 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`，走宿主当前路由，包括已连接的私网 VPN。环回、链路本地、metadata、CGNAT 等地址仍被拦截。所有 53 端口 DNS 查询均在私网放行前由 guest sing-box 劫持并走代理 DoH，宿主守卫同样拦截私网 53 端口，局域网服务使用 IP 地址访问。私网访问支持单播 TCP/UDP；ICMP、广播和局域网自动发现不经过 SOCKS。
 
@@ -22,7 +22,7 @@ Linux 需要 KVM、libvirt、virt-install、xorriso、Python 3、curl、jq 和 S
 brew install python qemu sing-box xorriso
 ```
 
-两种宿主都需要可用的 SOCKS5 `127.0.0.1:10811`。`config.local.json` 可设置实际端口、出口时区和 VM 资源。
+两种宿主都需要可用的 SOCKS5 `127.0.0.1:10811`。`config.local.json` 可设置实际端口、出口时区、VM 资源，以及可选的私网静态解析 `extra_hosts`（`{"hostname": "rfc1918-ip"}`）。
 
 ```bash
 git clone https://github.com/pood1e/claude-code-sec-vm.git
